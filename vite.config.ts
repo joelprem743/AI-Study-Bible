@@ -19,6 +19,17 @@ function vercelApiDev(env: Record<string, string>): Plugin {
         if (process.env[k] === undefined) process.env[k] = v;
       }
 
+      // Dev only: serve the bundled app database (scripts/export-offline-data.mjs)
+      // at /offline, so offline mode can be tested in the browser.
+      server.middlewares.use("/offline", (req, res, next) => {
+        const rel = decodeURIComponent((req.url || "").split("?")[0]).replace(/^\/+/, "");
+        const root = path.resolve(__dirname, "offline-data");
+        const file = path.resolve(root, rel);
+        if (!file.startsWith(root + path.sep) || !fs.existsSync(file)) return next();
+        res.setHeader("Content-Type", "application/json; charset=utf-8");
+        fs.createReadStream(file).pipe(res);
+      });
+
       server.middlewares.use("/api", async (req, res, next) => {
         const name = (req.url || "").split("?")[0].replace(/^\/+|\/+$/g, "");
         if (!/^[\w-]+$/.test(name)) return next();

@@ -1,5 +1,6 @@
 // src/lib/interlinearServiceOT.ts
 import { supabase } from "./supabaseClient";
+import { OFFLINE_MODE, offlineHebrewLexicon, offlineOTInterlinear } from "./offlineData";
 
 /* ================= BOOK MAP (UNCHANGED) ================= */
 
@@ -63,6 +64,8 @@ export async function fetchOTInterlinear(
   chapter: number,
   verse: number
 ) {
+  if (OFFLINE_MODE) return offlineOTInterlinear(book, chapter, verse);
+
   const bookCode = resolveOTBookCode(book);
   if (!bookCode) return [];
 
@@ -93,6 +96,7 @@ export async function fetchOTInterlinear(
  */
 export async function fetchStrongLexicon(strong: string) {
   if (!strong) return null;
+  if (OFFLINE_MODE) return offlineHebrewLexicon(strong);
 
   const { data, error } = await supabase
     .from("strong_lexicon_heb")

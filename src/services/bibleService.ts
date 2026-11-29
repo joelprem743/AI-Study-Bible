@@ -6,6 +6,13 @@
   // Replaces previous brittle normalization logic — copy this file exactly.
 
   import { Verse, ParsedReference, FullVerse } from '..';
+  import {
+    OFFLINE_MODE,
+    offlineChapter,
+    offlineSearch,
+    offlineVerse,
+    offlineVerseRangeAllVersions,
+  } from "../lib/offlineData";
   import { BIBLE_META_WITH_VERSE_COUNTS } from '../data/bibleMetaWithVerseCounts';
   import { TELUGU_BOOK_NAMES } from '../data/teluguBookNames';
   import { supabase } from "../lib/supabaseClient";
@@ -140,6 +147,9 @@
 
 
   export async function fetchVerseSupabase(book: string, chapter: number, version: string) {
+    if (OFFLINE_MODE) {
+      return (await offlineChapter(book, chapter, version)).map(v => ({ verse: v.verse, text: v.text[version] }));
+    }
     const { data, error } = await supabase
       .from("bible_verses")
       .select("verse, text")
@@ -319,6 +329,7 @@
     chapter: number,
     verse: number
   ): Promise<string | null> {
+    if (OFFLINE_MODE) return offlineVerse(book, chapter, verse, "TELUGU_COMMUNITY_V1");
 
     const { data, error } = await supabase
       .from("bible_verses")
@@ -367,6 +378,8 @@
     chapter: number,
     version: string
   ): Promise<Verse[]> {
+    if (OFFLINE_MODE) return offlineChapter(book, chapter, version);
+
     const { data, error } = await supabase
       .from("bible_verses")
       .select("verse, text")
@@ -452,6 +465,15 @@
       const engBook = canonicalizeBook(ref.book);
       const start = ref.startVerse;
       const end = ref.endVerse ?? start;
+
+      if (OFFLINE_MODE) {
+        const byVerse = await offlineVerseRangeAllVersions(engBook, ref.chapter, start, end);
+        for (let v = start; v <= end; v++) {
+          if (!byVerse[v]) continue;
+          results.push({ book: engBook, chapter: ref.chapter, verse: v, text: byVerse[v] });
+        }
+        continue;
+      }
 
       // 1️⃣ Fetch ALL English versions for this chapter in ONE query
       const { data: engRows, error } = await supabase
@@ -552,6 +574,7 @@
   ): Promise<FullVerse[]> {
 
     if (!query || !query.trim()) return [];
+    if (OFFLINE_MODE) return offlineSearch(query, version);
 
     const { data, error } = await supabase
       .from("bible_verses")
@@ -615,6 +638,7 @@
   export async function searchTeluguKeywordSupabase(
     query: string
   ): Promise<FullVerse[]> {
+    if (OFFLINE_MODE) return offlineSearch(query, "TELUGU_COMMUNITY_V1");
 
     const { data, error } = await supabase
       .from("bible_verses")

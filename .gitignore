@@ -28,3 +28,6 @@ dist-ssr
 
 .vercel
 .env.local
+# Bundled app database (regenerate with: npm run android:data)
+offline-data/
+offline-data.tmp/

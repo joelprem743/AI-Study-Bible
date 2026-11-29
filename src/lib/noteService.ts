@@ -1,5 +1,7 @@
 // src/lib/noteService.ts
 import { supabase } from "./supabaseClient";
+import { OFFLINE_MODE } from "./offlineData";
+import { localNotes, localTopical } from "./localUserStore";
 
 export interface Note {
   id: string;
@@ -29,6 +31,8 @@ export async function getNoteForVerse(
   userId: string,
   verse: VerseKey
 ): Promise<Note | null> {
+  if (OFFLINE_MODE) return localNotes.get(verse);
+
   const { data, error } = await supabase
     .from("notes")
     .select("*")
@@ -52,6 +56,8 @@ export async function upsertNoteForVerse(
   verse: VerseKey,
   content: string
 ): Promise<Note> {
+  if (OFFLINE_MODE) return localNotes.upsert(verse, content);
+
   const payload = {
     user_id: userId,
     book: verse.book,
@@ -76,6 +82,7 @@ export async function upsertNoteForVerse(
 // GET ALL NOTES FOR A USER
 // ------------------------------------------------------------
 export async function getAllNotesForUser(userId: string): Promise<Note[]> {
+  if (OFFLINE_MODE) return localNotes.all();
   const { data, error } = await supabase
     .from("notes")
     .select("*")
@@ -90,6 +97,7 @@ export async function getAllNotesForUser(userId: string): Promise<Note[]> {
 // DELETE NOTE
 // ------------------------------------------------------------
 export async function deleteNoteById(id: string): Promise<void> {
+  if (OFFLINE_MODE) return localNotes.remove(id);
   const { error } = await supabase.from("notes").delete().eq("id", id);
   if (error) throw error;
 }
@@ -118,6 +126,7 @@ function mapTopicalRow(d: any): TopicalNote {
 }
 
 export async function getAllTopicalNotes(userId: string): Promise<TopicalNote[]> {
+  if (OFFLINE_MODE) return localTopical.all().map(mapTopicalRow);
   const { data, error } = await supabase
     .from("topical_notes")
     .select("*")
@@ -133,6 +142,8 @@ export async function createTopicalNote(
   title: string,
   body: string
 ): Promise<TopicalNote> {
+  if (OFFLINE_MODE) return mapTopicalRow(localTopical.create(title, body));
+
   const { data, error } = await supabase
     .from("topical_notes")
     .insert({ user_id: userId, title, body })
@@ -148,6 +159,8 @@ export async function updateTopicalNote(
   title: string,
   body: string
 ): Promise<TopicalNote> {
+  if (OFFLINE_MODE) return mapTopicalRow(localTopical.update(id, title, body));
+
   const { data, error } = await supabase
     .from("topical_notes")
     .update({ title, body, updated_at: new Date().toISOString() })
@@ -160,6 +173,7 @@ export async function updateTopicalNote(
 }
 
 export async function deleteTopicalNoteById(id: string): Promise<void> {
+  if (OFFLINE_MODE) return localTopical.remove(id);
   const { error } = await supabase
     .from("topical_notes")
     .delete()

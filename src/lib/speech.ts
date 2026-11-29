@@ -1,11 +1,17 @@
-// Shared text-to-speech helpers.
+// Shared text-to-speech and speech-recognition helpers.
 //
 // Primary voice: the /api/tts server function (Sarvam).
-// Fallback: the browser's built-in speechSynthesis, used automatically when
-// the server call fails (bad/expired key, network error, quota), so read-aloud
-// keeps working instead of silently stopping.
+// Fallback, used automatically when the server call fails (no internet,
+// bad/expired key, quota):
+//   - website: the browser's built-in speechSynthesis
+//   - Android app: the phone's own text-to-speech engine (works offline),
+//     because Android's WebView has no speechSynthesis.
+// Voice input: the browser's SpeechRecognition on the web, the phone's
+// speech recognizer in the Android app (same interface, see below).
 
-import { apiUrl } from "./platform";
+import { apiUrl, isNativeApp } from "./platform";
+import { TextToSpeech } from "@capacitor-community/text-to-speech";
+import { SpeechRecognition as NativeSpeech } from "@capacitor-community/speech-recognition";
 
 export type SpeechLang = "EN" | "TE";
 
@@ -21,7 +27,7 @@ export const langForText = (text: string, preferred: SpeechLang): SpeechLang =>
 
 // After a server failure, skip it for a while so each verse doesn't wait
 // for a request that is going to fail anyway.
-const SERVER_RETRY_AFTER_MS = 60_000;
+const SERVER_RETRY_AFTER_MS = isNativeApp ? 5 * 60_000 : 60_000;
 let serverDownUntil = 0;
 
 export const isServerTtsDown = () => Date.now() < serverDownUntil;
@@ -72,7 +78,7 @@ export function describeTtsError(err: unknown, uiLang: SpeechLang): string {
 }
 
 export const hasBrowserTts = () =>
-  typeof window !== "undefined" && "speechSynthesis" in window;
+  isNativeApp || (typeof window !== "undefined" && "speechSynthesis" in window);
 
 let voicesReady: Promise<SpeechSynthesisVoice[]> | null = null;
 
@@ -144,6 +150,8 @@ export function speakWithBrowser(
   lang: SpeechLang,
   opts: { rate?: number; onProgress?: (p: number, total: number) => void } = {}
 ): BrowserSpeechHandle {
+  if (isNativeApp) return speakWithDevice(text, lang, opts);
+
   let cancelled = false;
   let settle: (() => void) | null = null;
 
@@ -214,13 +222,243 @@ export function speakWithBrowser(
 }
 
 /* ------------------------------------------------------------------ */
+/* Android: the phone's own text-to-speech engine                      */
+/* ------------------------------------------------------------------ */
+
+const nativeLang = (lang: SpeechLang) => (lang === "TE" ? "te-IN" : "en-IN");
+const nativeLangSupport = new Map<SpeechLang, Promise<boolean>>();
+
+function deviceSupports(lang: SpeechLang): Promise<boolean> {
+  let p = nativeLangSupport.get(lang);
+  if (!p) {
+    p = TextToSpeech.isLanguageSupported({ lang: nativeLang(lang) })
+      .then((r) => r.supported)
+      .catch(() => lang === "EN");
+    nativeLangSupport.set(lang, p);
+  }
+  return p;
+}
+
+function speakWithDevice(
+  text: string,
+  lang: SpeechLang,
+  opts: { rate?: number; onProgress?: (p: number, total: number) => void } = {}
+): BrowserSpeechHandle {
+  let cancelled = false;
+  let paused = false;
+  let settle: (() => void) | null = null;
+  let current = 0; // piece being spoken (resume restarts it)
+  let wake: (() => void) | null = null;
+  // The plugin never settles speak() when speech is stopped part-way, so
+  // pause/cancel release the wait through this instead.
+  let interrupt: (() => void) | null = null;
+
+  const pieces = splitForSpeech(text, 1000);
+
+  const done = new Promise<void>(async (resolve, reject) => {
+    settle = resolve;
+
+    if (!(await deviceSupports(lang))) {
+      return reject(new Error(lang === "TE" ? NO_TELUGU_VOICE : "No speech voice on this device"));
+    }
+
+    let offset = 0;
+    while (current < pieces.length) {
+      if (cancelled) return resolve();
+      if (paused) {
+        await new Promise<void>((r) => (wake = r));
+        continue;
+      }
+      const piece = pieces[current];
+      try {
+        const stopped = new Promise<void>((r) => (interrupt = r));
+        await Promise.race([
+          TextToSpeech.speak({
+            text: piece,
+            lang: nativeLang(lang),
+            rate: opts.rate ?? 0.95,
+            pitch: 1,
+            volume: 1,
+            category: "playback",
+          }),
+          stopped,
+        ]);
+        interrupt = null;
+      } catch (err) {
+        if (cancelled || paused) continue; // stopped on purpose
+        return reject(err instanceof Error ? err : new Error(String(err)));
+      }
+      if (cancelled) return resolve();
+      if (paused) continue; // stopped by pause: replay this piece on resume
+      offset += piece.length + 1;
+      opts.onProgress?.(Math.min(offset, text.length), text.length);
+      current++;
+    }
+    resolve();
+  });
+
+  return {
+    done,
+    cancel: () => {
+      cancelled = true;
+      wake?.();
+      interrupt?.();
+      TextToSpeech.stop().catch(() => {});
+      settle?.();
+    },
+    // Android TTS can't pause mid-sentence: stop now, replay this piece on resume
+    pause: () => {
+      paused = true;
+      interrupt?.();
+      TextToSpeech.stop().catch(() => {});
+    },
+    resume: () => {
+      paused = false;
+      wake?.();
+      wake = null;
+    },
+  };
+}
+
+/* ------------------------------------------------------------------ */
 /* Speech recognition (STT)                                            */
 /* ------------------------------------------------------------------ */
 
-export const getSpeechRecognition = (): any =>
-  typeof window === "undefined"
-    ? null
-    : (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition || null;
+export const getSpeechRecognition = (): any => {
+  if (typeof window === "undefined") return null;
+  if (isNativeApp) return NativeRecognition;
+  return (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition || null;
+};
+
+/**
+ * The phone's speech recognizer behind the browser SpeechRecognition
+ * interface (start/stop/abort + onstart/onresult/onerror/onend), so the
+ * chatbot code is the same on web and Android.
+ */
+class NativeRecognition {
+  lang = "en-IN";
+  continuous = false;
+  interimResults = true;
+  maxAlternatives = 1;
+
+  onstart: (() => void) | null = null;
+  onresult: ((e: any) => void) | null = null;
+  onerror: ((e: { error: string }) => void) | null = null;
+  onend: (() => void) | null = null;
+
+  private aborted = false;
+  private active = false;
+  private lastText = "";
+  private handles: Array<{ remove: () => Promise<void> }> = [];
+  private timers: ReturnType<typeof setTimeout>[] = [];
+
+  private emit(text: string, isFinal: boolean) {
+    const alt = Object.assign([{ transcript: text, confidence: 1 }], { isFinal });
+    this.onresult?.({ resultIndex: 0, results: [alt] });
+  }
+
+  private finish() {
+    if (!this.active) return;
+    this.active = false;
+    this.timers.splice(0).forEach(clearTimeout);
+    for (const h of this.handles.splice(0)) h.remove().catch(() => {});
+    if (!this.aborted && this.lastText) this.emit(this.lastText, true);
+    this.onend?.();
+  }
+
+  async start() {
+    if (this.active) throw new Error("already started");
+    this.active = true;
+    this.aborted = false;
+    this.lastText = "";
+
+    try {
+      const { available } = await NativeSpeech.available();
+      if (!available) {
+        this.onerror?.({ error: "unsupported" });
+        return this.finish();
+      }
+
+      let perm = await NativeSpeech.checkPermissions();
+      if (perm.speechRecognition !== "granted") {
+        perm = await NativeSpeech.requestPermissions();
+      }
+      if (perm.speechRecognition !== "granted") {
+        this.onerror?.({ error: "not-allowed" });
+        return this.finish();
+      }
+
+      this.handles.push(
+        await NativeSpeech.addListener("partialResults", (d) => {
+          const text = d.matches?.[0] ?? "";
+          if (!text || !this.active) return;
+          this.lastText = text;
+          this.emit(text, false);
+        })
+      );
+      this.handles.push(
+        await NativeSpeech.addListener("listeningState", (d) => {
+          // Android sends the final (corrected) text just after "stopped"
+          if (d.status === "stopped") this.timers.push(setTimeout(() => this.finish(), 900));
+        })
+      );
+
+      // With live results the plugin can't report later errors (e.g. silence),
+      // so don't wait forever: no words in 8 s → "didn't hear", 30 s max overall.
+      this.timers.push(
+        setTimeout(() => {
+          if (this.active && !this.lastText) {
+            this.onerror?.({ error: "no-speech" });
+            NativeSpeech.stop().catch(() => {});
+            this.finish();
+          }
+        }, 8000),
+        setTimeout(() => {
+          if (this.active) {
+            NativeSpeech.stop().catch(() => {});
+            this.timers.push(setTimeout(() => this.finish(), 900));
+          }
+        }, 30000)
+      );
+
+      this.onstart?.();
+      const res = await NativeSpeech.start({
+        language: this.lang,
+        maxResults: 1,
+        partialResults: true,
+        popup: false,
+      });
+      if (res?.matches?.[0]) this.lastText = res.matches[0];
+    } catch (err) {
+      const msg = String((err as Error)?.message || err).toLowerCase();
+      if (this.active && !this.aborted) {
+        this.onerror?.({
+          error: /no match|no speech|timeout/.test(msg)
+            ? "no-speech"
+            : /permission|denied/.test(msg)
+            ? "not-allowed"
+            : /network/.test(msg)
+            ? "network"
+            : /language/.test(msg)
+            ? "language-not-supported"
+            : "unknown",
+        });
+      }
+      this.finish();
+    }
+  }
+
+  stop() {
+    NativeSpeech.stop().catch(() => {});
+    // listeningState "stopped" normally follows; make sure we end either way
+    setTimeout(() => this.finish(), 1200);
+  }
+
+  abort() {
+    this.aborted = true;
+    this.stop();
+  }
+}
 
 export function describeSttError(code: string, lang: SpeechLang): string {
   const te = lang === "TE";

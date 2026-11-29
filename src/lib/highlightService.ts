@@ -1,5 +1,7 @@
 // src/lib/highlightService.ts
 import { supabase } from "./supabaseClient";
+import { OFFLINE_MODE } from "./offlineData";
+import { localHighlights } from "./localUserStore";
 
 export interface HighlightRow {
   user_id: string;
@@ -18,6 +20,7 @@ export async function getHighlights(
   chapter: number
 ): Promise<HighlightRow[]> {
   if (!userId) return [];
+  if (OFFLINE_MODE) return localHighlights.forChapter(book, chapter);
 
   const { data, error } = await supabase
     .from("highlights")
@@ -46,6 +49,8 @@ export async function upsertHighlight(
   verse: number,
   color: string | null
 ) {
+  if (OFFLINE_MODE) return localHighlights.upsert(book, chapter, verse, color);
+
   const { data, error } = await supabase
     .from("highlights")
     .upsert(
@@ -82,6 +87,7 @@ export async function deleteHighlight(
   verse: number
 ) {
   if (!userId) throw new Error("Missing userId");
+  if (OFFLINE_MODE) return localHighlights.remove(book, chapter, verse);
 
   const { error } = await supabase
     .from("highlights")
@@ -102,6 +108,7 @@ export async function deleteHighlight(
 ============================================================ */
 export async function getAllHighlights(userId: string) {
   if (!userId) return [];
+  if (OFFLINE_MODE) return localHighlights.all();
 
   const { data, error } = await supabase
     .from("highlights")
