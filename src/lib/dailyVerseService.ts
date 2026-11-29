@@ -1,5 +1,6 @@
 // src/lib/dailyVerseService.ts
 import { supabase } from "./supabaseClient";
+import { OFFLINE_MODE, offlineDailyVerse, saveOfflineDailyPatch } from "./offlineData";
 
 export type DailyVerseRow = {
   day: string;
@@ -26,6 +27,7 @@ const todayISO = () => {
 
 export const getOrCreateDailyVerse = async (): Promise<DailyVerseRow> => {
   const day = todayISO();
+  if (OFFLINE_MODE) return offlineDailyVerse(day);
 
   // 1) Fetch today's row
   const existing = await supabase
@@ -83,6 +85,11 @@ export const updateDailyVerse = async (
     day: string,
     patch: Partial<DailyVerseRow>
   ): Promise<DailyVerseRow> => {
+    if (OFFLINE_MODE) {
+      saveOfflineDailyPatch(day, patch);
+      return offlineDailyVerse(day);
+    }
+
     const res = await supabase
       .from("daily_verse")
       .update(patch)

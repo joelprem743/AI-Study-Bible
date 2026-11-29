@@ -8,10 +8,13 @@
     "build": "vite build",
     "preview": "vite preview",
     "backend": "node server/index.js",
-    "android:sync": "npm run build && npx cap copy android && node scripts/optimize-android-assets.mjs",
+    "android:data": "node scripts/export-offline-data.mjs",
+    "android:sync": "npm run build && npx cap copy android && node scripts/optimize-android-assets.mjs && node scripts/copy-offline-data.mjs",
     "android:apk": "npm run android:sync && node scripts/build-apk.mjs"
   },
   "dependencies": {
+    "@capacitor-community/speech-recognition": "^7.0.1",
+    "@capacitor-community/text-to-speech": "^8.0.2",
     "@capacitor/android": "^8.0.0",
     "@capacitor/app": "^8.1.2",
     "@capacitor/browser": "^8.0.5",

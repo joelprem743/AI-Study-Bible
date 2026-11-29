@@ -2,6 +2,8 @@
 
 import { useEffect, useState, useRef } from "react";
 import { supabase } from "../lib/supabaseClient";
+import { OFFLINE_MODE } from "../lib/offlineData";
+import { getAllHighlights } from "../lib/highlightService";
 import { fetchVersesByReferences } from "../services/bibleService";
 import { useAuth } from "../context/AuthContext";
 import { TELUGU_BOOK_NAMES } from "../data/teluguBookNames";
@@ -101,13 +103,16 @@ export default function ProfileHighlights({
   async function loadHighlights() {
     setLoading(true);
 
-    const { data, error } = await supabase
-      .from("highlights")
-      .select("book, chapter, verse, color")
-      .eq("user_id", userId)
-      .order("book")
-      .order("chapter")
-      .order("verse");
+    // In the app, highlights live on the device (getAllHighlights handles both)
+    const { data, error } = OFFLINE_MODE
+      ? { data: await getAllHighlights(userId), error: null }
+      : await supabase
+          .from("highlights")
+          .select("book, chapter, verse, color")
+          .eq("user_id", userId)
+          .order("book")
+          .order("chapter")
+          .order("verse");
 
     if (error) {
       console.error("Failed to load highlights", error);

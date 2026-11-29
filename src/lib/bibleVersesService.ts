@@ -1,5 +1,6 @@
 // src/lib/bibleVersesService.ts
 import { supabase } from "./supabaseClient";
+import { OFFLINE_MODE, offlineVerse } from "./offlineData";
 
 export type BibleVerseRow = {
   book: string;
@@ -34,8 +35,15 @@ export const fetchVerseByRef = async (
   const pending = inflight.get(key);
   if (pending) return pending;
 
-  // 3) Fetch from Supabase
+  // 3) Fetch from Supabase (bundled data in the app)
   const promise = (async () => {
+    if (OFFLINE_MODE) {
+      const text = await offlineVerse(book, chapter, verse, version);
+      if (text == null) throw new Error(`Verse not found: ${version} ${book} ${chapter}:${verse}`);
+      const row: BibleVerseRow = { book, chapter, verse, text, version };
+      verseCache.set(key, row);
+      return row;
+    }
     const res = await supabase
       .from("bible_verses")
       .select("book, chapter, verse, text, version")

@@ -205,7 +205,7 @@ export default function ProfileMenu({
   "
 >
   <span className="text-white/90">
-    {firstLetter}
+    {user.isLocal ? <i className="fas fa-user text-lg" /> : firstLetter}
   </span>
 </button>
 
@@ -326,7 +326,8 @@ export default function ProfileMenu({
     </button>
 
 
-    {/* LOGOUT */}
+    {/* LOGOUT (not in the app: it uses a local, on-device profile) */}
+    {!user.isLocal && (
     <button
       onClick={handleLogout}
       className="
@@ -340,6 +341,7 @@ export default function ProfileMenu({
       <i className="fas fa-sign-out-alt w-4"></i>
       <span>Logout</span>
     </button>
+    )}
 
   </div>
 )}

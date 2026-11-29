@@ -17,6 +17,7 @@
       import { useThemeMode } from "./hooks/useThemeMode";
       import { createGuidedTour } from "./demo/guidedTour";
       import toast, { Toaster } from "react-hot-toast";
+      import type { IncomingVersePayload } from "./lib/noteVerseFormat";
       import { Analytics } from "@vercel/analytics/react"
 
 
@@ -198,16 +199,8 @@
         const [searchError, setSearchError] = useState<string | null>(null);
 
         const [notesOpen, setNotesOpen] = useState(false);
-        const [incomingVerse, setIncomingVerse] = useState<{
-          ref: {
-            book: string;
-            displayBook: string;
-            chapter: number;
-            verseStart: number;
-            verseEnd?: number;
-          };
-          text: string;
-        } | null>(null);
+        const [incomingVerse, setIncomingVerse] =
+          useState<IncomingVersePayload | null>(null);
 
 
 

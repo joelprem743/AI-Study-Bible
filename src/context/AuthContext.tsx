@@ -4,6 +4,8 @@ import { supabase } from "../lib/supabaseClient";
 import { App as CapApp } from "@capacitor/app";
 import { Browser } from "@capacitor/browser";
 import { isNativeApp, APP_AUTH_CALLBACK } from "../lib/platform";
+import { OFFLINE_MODE } from "../lib/offlineData";
+import { LOCAL_USER_ID } from "../lib/localUserStore";
 
 interface AuthContextType {
   user: any;
@@ -28,12 +30,23 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
+// In the Android app everything personal (notes, highlights) is stored on the
+// device, so there's no account: the app always runs as this local profile.
+const LOCAL_PROFILE = {
+  id: LOCAL_USER_ID,
+  email: null,
+  user_metadata: { first_name: "" },
+  isLocal: true,
+};
+
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
-  const [user, setUser] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
+  const [user, setUser] = useState<any>(OFFLINE_MODE ? LOCAL_PROFILE : null);
+  const [loading, setLoading] = useState(!OFFLINE_MODE);
 
   // Load session on initial page load
   useEffect(() => {
+    if (OFFLINE_MODE) return; // local profile, no Supabase session
+
     supabase.auth.getSession().then(({ data }) => {
       setUser(data.session?.user ?? null);
       setLoading(false);
@@ -147,6 +160,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   
 
   const signOut = async () => {
+    if (OFFLINE_MODE) return; // local profile can't be signed out
     await supabase.auth.signOut();
   };
 

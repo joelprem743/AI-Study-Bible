@@ -6,6 +6,7 @@ import React, {
   useEffect,
   useState,
   useMemo,
+  useRef,
 } from "react";
 import { useAuth } from "./AuthContext";
 
@@ -23,6 +24,7 @@ import {
   updateTopicalNote,
   deleteTopicalNoteById,
 } from "../lib/noteService";
+import { appendEntriesToBody, type NoteVerseEntry } from "../lib/noteVerseFormat";
 
 interface NotesContextValue {
   // Verse notes
@@ -42,24 +44,14 @@ interface NotesContextValue {
   ) => Promise<TopicalNote>;
   deleteTopicalNote: (id: string) => Promise<void>;
 
-  // ✅ NEW
-  appendVerseToTopicalNote: (
+  /** Append one or more verses as numbered entries. Returns the updated note. */
+  appendVersesToTopicalNote: (
     id: string,
-    verseRef: {
-      book: string;
-      chapter: number;
-      displayBook?: string;
-      verseStart: number;
-      verseEnd?: number;
-    },
-    verseText: string
-  ) => Promise<void>;
-  
+    entries: NoteVerseEntry[]
+  ) => Promise<TopicalNote>;
 
   loading: boolean;
 }
-
-console.log("Loaded NotesContext:", import.meta.url);
 
 const NotesContext = createContext<NotesContextValue | undefined>(undefined);
 
@@ -198,43 +190,39 @@ export function NotesProvider({
   }, []);
 
   // ------------------------------------------------------------
-  // ✅ APPEND VERSE TO TOPICAL NOTE
+  // APPEND VERSES TO TOPICAL NOTE
+  // Always reads the latest saved body (not a render-time snapshot) and
+  // runs appends to the same note one after another, so quick repeated
+  // adds never overwrite each other.
   // ------------------------------------------------------------
-  const appendVerseToTopical = useCallback(
-    async (
-      id: string,
-      verseRef: {
-        book: string;
-        displayBook?: string;
-        chapter: number;
-        verseStart: number;
-        verseEnd?: number;
-      },
-      verseText: string
-    ) => {
-      const note = topicalNotes[id];
-      if (!note) return;
-  
-      const bookLabel = verseRef.displayBook || verseRef.book;
-  
-      const refLine = `${bookLabel} ${verseRef.chapter}:${verseRef.verseStart}${
-        verseRef.verseEnd ? `-${verseRef.verseEnd}` : ""
-      }`;
-  
-      const block = `${refLine}\n${verseText}`;
-  
-      const body = note.body
-        ? `${note.body}\n\n${block}`
-        : block;
-  
-      const updated = await updateTopicalNote(id, note.title, body);
-  
-      setTopicalNotes((prev) => ({ ...prev, [updated.id]: updated }));
+  const topicalRef = useRef(topicalNotes);
+  topicalRef.current = topicalNotes;
+  const appendQueues = useRef<Record<string, Promise<unknown>>>({});
+
+  const appendVersesToTopical = useCallback(
+    (id: string, entries: NoteVerseEntry[]) => {
+      const run = async () => {
+        const note = topicalRef.current[id];
+        if (!note) throw new Error("Note not found");
+        if (entries.length === 0) return note;
+
+        const body = appendEntriesToBody(note.body, entries);
+        const updated = await updateTopicalNote(id, note.title, body);
+
+        // Update the ref immediately so a queued append sees this body.
+        topicalRef.current = { ...topicalRef.current, [updated.id]: updated };
+        setTopicalNotes((prev) => ({ ...prev, [updated.id]: updated }));
+        return updated;
+      };
+
+      const prev = appendQueues.current[id] ?? Promise.resolve();
+      const next = prev.catch(() => undefined).then(run);
+      appendQueues.current[id] = next;
+      return next;
     },
-    [topicalNotes, updateTopicalNote]
+    []
   );
-  
-  
+
   // ------------------------------------------------------------
   // CONTEXT VALUE
   // ------------------------------------------------------------
@@ -252,7 +240,7 @@ export function NotesProvider({
       createTopicalNote: createTopical,
       updateTopicalNote: updateTopical,
       deleteTopicalNote: deleteTopical,
-      appendVerseToTopicalNote: appendVerseToTopical,
+      appendVersesToTopicalNote: appendVersesToTopical,
 
       loading,
     }),
@@ -266,7 +254,7 @@ export function NotesProvider({
       createTopical,
       updateTopical,
       deleteTopical,
-      appendVerseToTopical,
+      appendVersesToTopical,
       loading,
     ]
   );

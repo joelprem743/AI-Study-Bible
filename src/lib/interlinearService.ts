@@ -1,5 +1,6 @@
 // src/lib/interlinearService.ts
 import { supabase } from "./supabaseClient";
+import { OFFLINE_MODE, offlineNTInterlinear } from "./offlineData";
 const NT_BOOK_NUMBER_MAP: Record<string, number> = {
     Matthew: 40,
     Mark: 41,
@@ -39,6 +40,8 @@ const NT_BOOK_NUMBER_MAP: Record<string, number> = {
     chapter: number,
     verse: number
   ) {
+    if (OFFLINE_MODE) return offlineNTInterlinear(bookName, chapter, verse);
+
     const bookNumber = resolveBookNumber(bookName);
   
     if (!bookNumber) {
