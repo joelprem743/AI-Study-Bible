@@ -1139,13 +1139,17 @@
 
         useEffect(() => {
           const handler = (e: any) => {
+            if (!user) {
+              toast.error("Please sign in to save verses to your notes");
+              return;
+            }
             setIncomingVerse(e.detail);
             setNotesOpen(true);
           };
 
           window.addEventListener("open-profile-notes", handler);
           return () => window.removeEventListener("open-profile-notes", handler);
-        }, []);
+        }, [user]);
 
 
 
