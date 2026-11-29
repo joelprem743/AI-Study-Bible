@@ -2854,10 +2854,13 @@ window.dispatchEvent(
   new CustomEvent("open-profile-notes", {
     detail: {
       ref: {
-        ...verseRef,
-        displayBook: displayBookName, // 👈 ADD THIS
+        book: verseRef.book,
+        displayBook: displayBookName,
+        chapter: verseRef.chapter,
+        verseStart: verseRef.verse,
       },
       text: displayVerseText,
+      verses: [{ verse: verseRef.verse, text: displayVerseText }],
     },
   })
 );

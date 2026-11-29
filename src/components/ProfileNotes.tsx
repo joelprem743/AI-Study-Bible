@@ -13,6 +13,14 @@ import {
   TextRun,
   HeadingLevel,
 } from "docx";
+import toast from "react-hot-toast";
+import {
+  type IncomingVersePayload,
+  type NoteVerseEntry,
+  toVerseEntries,
+  formatSelectionLabel,
+  buildEntriesBlock,
+} from "../lib/noteVerseFormat";
 
 
 /* ---------------- Bible helpers ---------------- */
@@ -143,18 +151,7 @@ function getDisplayBookName(book: string, language: "EN" | "TE") {
 interface Props {
   userId: string;
   onClose: () => void;
-  incomingVerse?: {
-    ref: {
-      book: string;
-      displayBook?: string;
-      chapter: number;
-      verseStart: number;
-      verseEnd?: number;
-    };
-    text: string;
-  };
-  
-  
+  incomingVerse?: IncomingVersePayload;
 }
 
 export default function ProfileNotes({ userId, onClose ,incomingVerse}: Props) {
@@ -168,7 +165,7 @@ export default function ProfileNotes({ userId, onClose ,incomingVerse}: Props) {
     createTopicalNote,
     updateTopicalNote,
     deleteTopicalNote,
-    appendVerseToTopicalNote, 
+    appendVersesToTopicalNote,
   } = useNotes();
 
   const [activeTab, setActiveTab] = useState<"verse" | "topical">("verse");
@@ -227,7 +224,14 @@ export default function ProfileNotes({ userId, onClose ,incomingVerse}: Props) {
 
   const [expandedTopicalId, setExpandedTopicalId] = useState<string | null>(null);
 
-  const [isAddingVerse, setIsAddingVerse] = useState(false);
+  // Verses waiting to be added to a note (set when "Add to Notes" is used).
+  const [pendingEntries, setPendingEntries] = useState<NoteVerseEntry[] | null>(null);
+  const [addingToId, setAddingToId] = useState<string | null>(null);
+  const isAddingVerse = !!pendingEntries && pendingEntries.length > 0;
+  const pendingLabel = useMemo(
+    () => (pendingEntries ? formatSelectionLabel(pendingEntries) : ""),
+    [pendingEntries]
+  );
 
   const [editorMode, setEditorMode] =
     useState<"view" | "edit" | "create">("view");
@@ -249,12 +253,34 @@ export default function ProfileNotes({ userId, onClose ,incomingVerse}: Props) {
   
   useEffect(() => {
     if (!incomingVerse) return;
-  
+
+    const entries = toVerseEntries(incomingVerse).filter(
+      (e) => Number.isFinite(e.verse) && e.verse > 0
+    );
     setActiveTab("topical");
     setEditorMode("view");
     setActiveNoteId(null);
-    setIsAddingVerse(true); // ✅ enter add mode
+    setPendingEntries(entries.length > 0 ? entries : null);
   }, [incomingVerse]);
+
+  const addPendingToNote = async (noteId: string, noteTitle: string) => {
+    if (!pendingEntries || addingToId) return;
+    setAddingToId(noteId);
+    try {
+      await appendVersesToTopicalNote(noteId, pendingEntries);
+      const count = pendingEntries.length;
+      toast.success(
+        `Added ${count > 1 ? `${count} verses` : pendingLabel} to "${noteTitle}"`
+      );
+      setPendingEntries(null);
+      setExpandedTopicalId(noteId);
+    } catch (err) {
+      console.error("Add to note failed", err);
+      toast.error("Couldn't add the verse. Please try again.");
+    } finally {
+      setAddingToId(null);
+    }
+  };
   
   const hasVerseResults =
   Object.keys(groupedVerseNotes.OLD).length > 0 ||
@@ -399,7 +425,6 @@ Clear Filters
     if (editorMode !== "view") {
       setEditorMode("view");
       setActiveNoteId(null);
-      setIsAddingVerse(false);
       return;
     }
 
@@ -553,31 +578,35 @@ Clear Filters
 
 {activeTab === "topical" && editorMode === "view" && (
   <>
-    {incomingVerse && isAddingVerse && (
-  <div
-    className="
-      mx-4 mt-4 mb-2 px-3 py-2
-      rounded-md
-      bg-blue-50 dark:bg-slate-800
-      text-xs
-      text-blue-700 dark:text-blue-300
-    "
-  >
-    Select a note to add the Verse:
-    <strong className="ml-1">
-  {(incomingVerse.ref.displayBook || incomingVerse.ref.book)}{" "}
-  {incomingVerse.ref.chapter}:
-  {incomingVerse.ref.verseStart ??
-    (incomingVerse.ref as any).verse ??
-    ""}
-  {incomingVerse.ref.verseEnd
-    ? `-${incomingVerse.ref.verseEnd}`
-    : ""}
-</strong>
-
-  </div>
-)}
-
+    {isAddingVerse && (
+      <div
+        className="
+          mx-4 mt-4 mb-2 px-3 py-2
+          rounded-md
+          bg-blue-50 dark:bg-slate-800
+          text-xs
+          text-blue-700 dark:text-blue-300
+          flex items-start gap-2
+        "
+      >
+        <div className="flex-1 min-w-0">
+          Tap a note to add
+          <strong className="ml-1">{pendingLabel}</strong>
+          {pendingEntries!.length > 1 && (
+            <span className="ml-1">({pendingEntries!.length} verses)</span>
+          )}
+          <span className="block mt-0.5 opacity-80">
+            or tap + New Note to start a new one.
+          </span>
+        </div>
+        <button
+          className="shrink-0 font-semibold hover:underline"
+          onClick={() => setPendingEntries(null)}
+        >
+          Cancel
+        </button>
+      </div>
+    )}
 
 <div className="p-3 sm:p-4 grid gap-3 sm:gap-4">
 
@@ -590,35 +619,24 @@ Clear Filters
 {topicalArray.map((note) => (
   <div
     key={note.id}
-    className="
+    className={`
       w-full p-3 rounded-lg border
-hover:bg-gray-100 dark:hover:bg-slate-800
-text-slate-900 dark:text-slate-100
-    "
+      hover:bg-gray-100 dark:hover:bg-slate-800
+      text-slate-900 dark:text-slate-100
+      ${isAddingVerse ? "border-blue-300 dark:border-blue-700 cursor-pointer" : ""}
+      ${addingToId === note.id ? "opacity-60 pointer-events-none" : ""}
+    `}
   >
 <div className="flex items-start gap-3 w-full">
 
 <div
   className="flex-1 min-w-0 cursor-pointer"
   onClick={async () => {
-    // MODE 1: Adding a verse to an existing note
-    if (incomingVerse && isAddingVerse) {
-      console.log("incomingVerse =", incomingVerse);
-      console.log("incomingVerse.ref =", incomingVerse.ref);
-      await appendVerseToTopicalNote(
-        note.id,
-        incomingVerse.ref,
-        incomingVerse.text
-      );
-    
-      // 🔥 IMPORTANT: exit add mode after first use
-      setIsAddingVerse(false);
-    
+    // MODE 1: Adding verses to an existing note
+    if (isAddingVerse) {
+      await addPendingToNote(note.id, note.title);
       return;
     }
-    
-    
-    
 
     // MODE 2: Normal note open/edit
     setExpandedTopicalId(
@@ -628,7 +646,12 @@ text-slate-900 dark:text-slate-100
   }}
 >
 
-        <div className="font-semibold">{note.title}</div>
+        <div className="font-semibold flex items-center gap-2">
+          <span className="truncate">{note.title}</span>
+          {addingToId === note.id && (
+            <span className="text-xs font-normal text-blue-600">Adding…</span>
+          )}
+        </div>
         <div className="text-sm text-gray-600 dark:text-gray-300 mt-1 whitespace-pre-wrap">
   {expandedTopicalId === note.id
     ? note.body || "(empty)"
@@ -715,6 +738,7 @@ text-slate-900 dark:text-slate-100
 
       if (editorMode === "create") {
         await createTopicalNote(draftTitle.trim(), draftBody);
+        setPendingEntries(null); // verses were included in the new note
       } else if (activeNoteId) {
         await updateTopicalNote(activeNoteId, draftTitle.trim(), draftBody);
       }
@@ -761,32 +785,14 @@ text-slate-900 dark:text-slate-100
 {activeTab === "topical" && editorMode === "view" && (
   <button
   onClick={() => {
-    if (incomingVerse) {
-      const bookLabel =
-  incomingVerse.ref.displayBook || incomingVerse.ref.book;
-
-  const verseNumber =
-  incomingVerse.ref.verseStart ??
-  (incomingVerse.ref as any).verse ??
-  "";
-
-const verseReference =
-  `${bookLabel} ${incomingVerse.ref.chapter}:${verseNumber}` +
-  (incomingVerse.ref.verseEnd
-    ? `-${incomingVerse.ref.verseEnd}`
-    : "");
-
-setDraftTitle(verseReference);
-
-setDraftBody(
-  `${verseReference}\n${incomingVerse.text}`
-);
-
+    if (isAddingVerse) {
+      setDraftTitle(pendingLabel);
+      setDraftBody(buildEntriesBlock(pendingEntries!, 1));
     } else {
       setDraftTitle("");
       setDraftBody("");
     }
-  
+
     setEditorMode("create");
   }}
   

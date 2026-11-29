@@ -771,9 +771,20 @@ const handleAddToNotes = useCallback(() => {
       ? TELUGU_BOOK_NAMES[bookName] || bookName
       : bookName;
 
-  const combinedText = selectedVersesData
-    .map(v => resolveText(v, englishVersion))
-    .join("\n\n");
+  // Text for each verse in the version being read; if that version has no
+  // text for a verse, fall back to KJV / any available translation so the
+  // note never ends up with just a bare reference.
+  const textFor = (v: Verse) =>
+    resolveText(v, englishVersion) ||
+    resolveText(v, "KJV") ||
+    Object.entries(v.text || {})
+      .filter(([k, t]) => k !== "ORIGINAL" && typeof t === "string" && t.trim())
+      .map(([, t]) => (t as string).replace(/\s*\n+\s*/g, " ").trim())[0] ||
+    "";
+
+  const versesPayload = selectedVersesData
+    .sort((a, b) => a.verse - b.verse)
+    .map(v => ({ verse: v.verse, text: textFor(v) }));
 
   window.dispatchEvent(
     new CustomEvent("open-profile-notes", {
@@ -785,7 +796,8 @@ const handleAddToNotes = useCallback(() => {
           verseStart: sorted[0],
           verseEnd: sorted.length > 1 ? sorted[sorted.length - 1] : undefined,
         },
-        text: combinedText,
+        text: versesPayload.map(v => v.text).join("\n\n"),
+        verses: versesPayload,
       },
     })
   );
